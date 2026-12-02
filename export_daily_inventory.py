@@ -1,5 +1,6 @@
 """Replay one historical day of retail sales and stock into an Excel-ready CSV."""
 
+import argparse
 import csv
 import sys
 from bisect import bisect_right
@@ -11,10 +12,11 @@ from tempfile import NamedTemporaryFile
 
 ROOT = Path(__file__).resolve().parent
 SOURCE = ROOT / "source_data"
-EXPORTS = ROOT / "daily_exports"
+EXPORTS = ROOT / "daily_exports_v2"
 STORE = "STR-1006"
 CHANNEL = "Channel Alpha"
 PRODUCT_COUNT = 20
+CALIBRATION_DAYS = 14
 
 FIELDS = (
     "Date", "Store", "Sales Channel", "Product No", "Product Description",
@@ -95,55 +97,72 @@ def build_rows(day, products, history, sales):
         )
 
 
-def export_day():
-    sales, first_day, last_day = load_sales()
-    EXPORTS.mkdir(exist_ok=True)
-    day = first_day
-    while day <= last_day:
-        output = EXPORTS / f"inventory_{day.isoformat()}.csv"
-        if not output.exists():
-            break
-        day += timedelta(days=1)
-    else:
-        print("All historical dates have already been exported.")
-        return
-
-    history = load_inventory()
-    # Use the first day's available assortment so later dates cannot change the sample.
-    starting_stock = {}
+def select_products(sales, history, calibration_start, analysis_start):
+    available = {}
     for product, periods in history.items():
-        row = inventory_on(first_day, periods, [period[0] for period in periods])
+        starts = [period[0] for period in periods]
+        row = inventory_on(calibration_start, periods, starts)
         if row is not None and int(row["Qty on hand"]) > 0:
-            starting_stock[product] = row
-    ranked = sorted(
-        starting_stock,
-        key=lambda product: (-sales.get((first_day, product), (0, 0))[0], product),
-    )
-    products = [(product, starting_stock[product]) for product in ranked[:PRODUCT_COUNT]]
-    if len(products) < PRODUCT_COUNT:
-        raise ValueError(f"Only {len(products)} products had positive stock on {first_day}.")
+            available[product] = row
 
+    demand = defaultdict(Decimal)
+    for (day, product), (units_sold, _) in sales.items():
+        if calibration_start <= day < analysis_start:
+            demand[product] += units_sold
+    ranked = sorted(available, key=lambda product: (-demand[product], product))
+    if len(ranked) < PRODUCT_COUNT:
+        raise ValueError(f"Only {len(ranked)} products had positive opening stock.")
+    return [(product, available[product]) for product in ranked[:PRODUCT_COUNT]]
+
+
+def write_export(output, rows):
     # Keep unfinished files outside the CSV pattern that Excel will import.
     with NamedTemporaryFile(
         mode="w", encoding="utf-8-sig", newline="", suffix=".tmp",
-        dir=EXPORTS, delete=False,
+        dir=output.parent, delete=False,
     ) as file:
         temporary = Path(file.name)
         try:
             writer = csv.writer(file)
             writer.writerow(FIELDS)
-            writer.writerows(build_rows(day, products, history, sales))
+            writer.writerows(rows)
             file.close()
             temporary.replace(output)
         finally:
             file.close()
             temporary.unlink(missing_ok=True)
 
-    print(f"Created daily_exports/{output.name} ({len(products)} rows)")
+    print(f"Created {output.parent.name}/{output.name} ({len(rows)} rows)")
+
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--days", type=int, default=1, help="Number of dates to export.")
+    args = parser.parse_args()
+    if args.days < 1:
+        parser.error("--days must be positive")
+
+    try:
+        sales, calibration_start, last_day = load_sales()
+        analysis_start = calibration_start + timedelta(days=CALIBRATION_DAYS)
+        history = load_inventory()
+        products = select_products(sales, history, calibration_start, analysis_start)
+        EXPORTS.mkdir(exist_ok=True)
+        exported = 0
+        day = analysis_start
+        while day <= last_day and exported < args.days:
+            output = EXPORTS / f"inventory_{day.isoformat()}.csv"
+            if not output.exists():
+                rows = list(build_rows(day, products, history, sales))
+                write_export(output, rows)
+                exported += 1
+            day += timedelta(days=1)
+        if not exported:
+            print("All historical analysis dates have already been exported.")
+    except (OSError, ValueError, KeyError) as error:
+        sys.exit(f"Export failed: {error}")
 
 
 if __name__ == "__main__":
-    try:
-        export_day()
-    except (OSError, ValueError, KeyError) as error:
-        sys.exit(f"Export failed: {error}")
+    main()

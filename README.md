@@ -1,60 +1,36 @@
 # Retail Replenishment Tracker
 
-An Excel dashboard that shows which products need replenishment, which need a stock data check, and when sales are highest. The project tracks **20 products** at store `STR-1006` using a daily replay of historical retail sales and inventory data.
+An Excel and Power Query project that replays historical sales and inventory for store `STR-1006` in Channel Alpha. It tracks recorded stockouts, reorder flags, and stock data that needs review.
 
-[Download the Excel workbook](./Retail%20Replenishment%20Tracker.xlsx?raw=true)
+![Original Excel Power Query preview combining two dated inventory CSVs](screenshots/power-query-import.png)
 
-![Retail Replenishment Dashboard showing stock status, reorder priorities, overstock and weekday sales](screenshots/dashboard.png)
+The screenshot shows the initial folder import. The revised analysis below uses a separate 28-day reporting window.
 
-## Findings
+## Revised analysis
 
-For the **28 June 2025** snapshot:
+I ranked products by recorded units sold from **1–14 June 2025**, among products with positive stock on 1 June. I froze the 20 selected SKUs before evaluating **15 June–12 July 2025**. The revised reporting window contains **560 product-day rows and 13 units sold**. Thursday averaged **1.00 unit** across four Thursdays. The results describe the selected products during this window. A sample this small is insufficient to establish a recurring sales peak.
 
-| Metric | Result |
-|---|---:|
-| Products tracked | 20 |
-| Out of stock | 1 |
-| At or below the reorder point | 3 |
-| No sales in the last seven days | 13 |
-| Stock records needing review | 3 |
-| Overstocked products | 0 |
+The original export selected products using sales from the first day of its own reporting window. That design inflated the Sunday average. The revised export separates selection from measurement.
 
-**Sunday was the busiest weekday in the 28-day window**, averaging **2.75 units sold** across four Sundays. The dashboard places the out-of-stock product at the top of the replenishment list.
+| Metric as of 12 July 2025 | Trailing 7 days | Trailing 28 days |
+|---|---:|---:|
+| Recorded stockouts | 5 | 5 |
+| Reorder flags with recent sales and positive stock | 1 | 3 |
+| Positive stock with no recorded sales in the window | 10 | 8 |
+| Stock records needing review | 4 | 4 |
+| Products with calculable days of stock cover | 1 of 20 | 5 of 20 |
+| Above 28 days of stock cover | 0 of 1 | 3 of 5 |
 
-## How it works
+Reorder point is rounded up from average daily units sold × **7 lead-time days** + **2 units of safety stock**. The lead time, safety stock, and 28-day cover limit are demo assumptions. A positive-stock product with no recent sales goes to a separate review category even if it is below its safety stock. Stock cover divides on-hand units by average daily units sold. Reorder and cover flags answer different questions and can overlap. The original workbook uses the seven-day calculation. The 28-day column above is a separate sensitivity analysis.
 
-| Tool | Role |
-|---|---|
-| Python | Combines historical sales and inventory records, then exports one dated CSV per run. |
-| Windows Task Scheduler | Runs the Python exporter daily to simulate a new inventory file arriving. |
-| Power Query | Combines the daily CSVs, identifies the latest stock snapshot, and calculates reorder and overstock flags. |
-| Excel | Displays the stock summary, replenishment priorities, and weekday sales chart. |
+## Reproduce in Excel
 
-The scheduled task produces the next CSV. In Excel, **Data → Refresh All** loads the new file and updates the dashboard.
+[Download the Excel workbook template](./Retail%20Replenishment%20Tracker.xlsx?raw=true). It requires Microsoft 365 or Excel 2021 or later on Windows. The saved workbook is the **original demonstration snapshot**. Refresh it with the revised export before using the results.
 
-![Power Query combining two dated inventory CSVs into one table](screenshots/power-query-import.png)
-
-## Replenishment rules
-
-- **Reorder point** = average daily units sold over the last seven days × supplier lead time + safety stock, rounded up. This demo assumes a **7-day lead time** and **2 units of safety stock**.
-- **Days of stock cover** = stock on hand ÷ average daily units sold. Products with **more than 28 days** of cover are flagged as overstocked.
-- **Zero recent sales** is flagged separately because there is no positive sales rate to estimate stock cover. Missing or negative stock balances are flagged for review.
-- **Average sales by weekday** uses the latest 28 consecutive dates, including days with zero sales.
-
-## Run locally
-
-1. Download the [source dataset](https://data.mendeley.com/datasets/27x8mjm8k4/1). Create a `source_data` folder beside `export_daily_inventory.py` and put these files inside:
-   - `retail_inventory_ml_apl.csv`
-   - `retail_sales_ml_apl.csv`
-2. From the project folder, run the exporter in PowerShell:
-
-   ```powershell
-   py .\export_daily_inventory.py
-   ```
-
-   Each run creates one CSV in `daily_exports`. Run it 28 times from an empty export folder to reproduce the dashboard’s first four weeks.
-3. Open the workbook in desktop Excel. In Power Query, change the `daily_exports` query’s **Source** step to point to your local `daily_exports` folder. Select **Close & Load**, then **Data → Refresh All**.
-4. For daily exports, configure Windows Task Scheduler to run `python.exe` with the full path to `export_daily_inventory.py` as its argument.
+1. Download the [source dataset](https://data.mendeley.com/datasets/27x8mjm8k4/1). Save `retail_inventory_ml_apl.csv` and `retail_sales_ml_apl.csv` in `source_data` beside the Python script.
+2. From an empty `daily_exports_v2` folder, run `py .\export_daily_inventory.py --days 28`. This exports 15 June–12 July in one batch. Without `--days`, each run exports one date.
+3. Open the workbook and edit the **Source** step of the `daily_exports` Power Query to point to the new `daily_exports_v2` directory. Choose **Close & Load → Data → Refresh All**. Verify that the dashboard date is **12 July 2025** and the history table has **560 rows**.
+4. To continue the replay daily, configure Windows Task Scheduler to run the script without arguments. The initial four-week batch was run manually. The task generates a CSV, and Excel ingests it on refresh.
 
 ## Data source
 
